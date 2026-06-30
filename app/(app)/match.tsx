@@ -1,0 +1,246 @@
+import React, { useState, useRef } from "react";
+import {
+  View, Text, TouchableOpacity, StyleSheet,
+  ScrollView, PanResponder, Animated, Dimensions,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
+import { lawyers, type Lawyer } from "@/lib/mock";
+import { C, Avatar, Stars, Tag, VerifiedBadge, IconClose, IconPin, IconBolt, IconStar } from "@/components/ui";
+
+const { width: SCREEN_W } = Dimensions.get("window");
+
+function compat(l: Lawyer) {
+  return Math.min(99, Math.round(l.rating * 20));
+}
+
+export default function MatchScreen() {
+  const [index, setIndex] = useState(0);
+  const [matched, setMatched] = useState<Lawyer | null>(null);
+  const pan = useRef(new Animated.ValueXY()).current;
+  const deck = lawyers.slice(index);
+  const current = deck[0];
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) => Math.abs(g.dx) > 5,
+      onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }),
+      onPanResponderRelease: (_, g) => {
+        if (g.dx > 100) {
+          Animated.timing(pan, { toValue: { x: SCREEN_W, y: g.dy }, duration: 200, useNativeDriver: false }).start(() => {
+            pan.setValue({ x: 0, y: 0 });
+            setIndex(v => v + 1);
+          });
+        } else if (g.dx < -100) {
+          Animated.timing(pan, { toValue: { x: -SCREEN_W, y: g.dy }, duration: 200, useNativeDriver: false }).start(() => {
+            pan.setValue({ x: 0, y: 0 });
+            setIndex(v => v + 1);
+          });
+        } else {
+          Animated.spring(pan, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start();
+        }
+      },
+    })
+  ).current;
+
+  function next() { setIndex(v => v + 1); }
+  function like() {
+    if (current?.mutual) setMatched(current);
+    next();
+  }
+
+  const rotate = pan.x.interpolate({ inputRange: [-200, 200], outputRange: ["-8deg", "8deg"] });
+
+  return (
+    <View style={styles.root}>
+      {/* sub-header */}
+      <View style={styles.subHeader}>
+        <View>
+          <Text style={styles.pageTitle}>Match</Text>
+          <Text style={styles.pageSubtitle}>Parceiros compatíveis com você</Text>
+        </View>
+        <View style={styles.countBadge}>
+          <Text style={styles.countText}>{deck.length} perfis</Text>
+        </View>
+      </View>
+
+      {/* deck */}
+      <View style={styles.deckArea}>
+        {!current ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Text style={{ fontSize: 28 }}>🤝</Text>
+            </View>
+            <Text style={styles.emptyTitle}>Você viu todos por agora</Text>
+            <Text style={styles.emptySubtitle}>
+              Ajuste os filtros ou volte mais tarde — novos parceiros entram toda semana.
+            </Text>
+            <TouchableOpacity onPress={() => setIndex(0)} style={styles.restartBtn}>
+              <Text style={styles.restartBtnText}>Recomeçar</Text>
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <View style={{ flex: 1, position: "relative" }}>
+            {/* peeking cards behind */}
+            {deck.slice(1, 3).map((l, idx) => (
+              <View
+                key={l.id}
+                style={[styles.card, styles.glassCard, {
+                  position: "absolute", top: (idx + 1) * 14, left: 0, right: 0,
+                  opacity: 0.5 - idx * 0.2,
+                  transform: [{ scale: 1 - (idx + 1) * 0.04 }],
+                  zIndex: 0,
+                }]}
+              />
+            ))}
+
+            {/* top card */}
+            <Animated.View
+              style={[styles.card, styles.glassCard, {
+                transform: [{ translateX: pan.x }, { translateY: pan.y }, { rotate }],
+                zIndex: 10,
+              }]}
+              {...panResponder.panHandlers}
+            >
+              {/* media */}
+              <LinearGradient
+                colors={[current.grad[0], current.grad[1]]}
+                style={styles.cardMedia}
+              >
+                <LinearGradient colors={["transparent", "rgba(0,0,0,0.45)"]} style={StyleSheet.absoluteFill} />
+                <View style={styles.compatBadge}>
+                  <IconStar size={12} color={C.gold} />
+                  <Text style={styles.compatText}>{compat(current)}% compatível</Text>
+                </View>
+                <View style={styles.avatarOverlap}>
+                  <Avatar initials={current.initials} grad={current.grad} size={72} />
+                </View>
+              </LinearGradient>
+
+              {/* body */}
+              <ScrollView style={styles.cardBody} showsVerticalScrollIndicator={false}>
+                <View style={styles.cardTitleRow}>
+                  <Text style={styles.cardName}>{current.name}</Text>
+                  <TouchableOpacity
+                    onPress={() => router.push({ pathname: "/(app)/perfil/[userId]", params: { userId: current.id } })}
+                    style={styles.viewProfileBtn}
+                  >
+                    <Text style={styles.viewProfileText}>Ver perfil</Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.cardArea}>{current.area}</Text>
+
+                <View style={styles.cardMeta}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                    <IconPin size={14} color={C.dim} />
+                    <Text style={styles.cardMetaText}>{current.city} · {current.uf}</Text>
+                  </View>
+                  <Stars rating={current.rating} reviews={current.reviews} />
+                </View>
+
+                {current.verified && <VerifiedBadge />}
+
+                <View style={styles.tagsRow}>
+                  {current.tags.map(t => <Tag key={t}>{t}</Tag>)}
+                </View>
+
+                <View style={styles.reasonBox}>
+                  <IconBolt size={14} color={C.brand} />
+                  <Text style={styles.reasonText}>{current.reason}</Text>
+                </View>
+              </ScrollView>
+            </Animated.View>
+          </View>
+        )}
+      </View>
+
+      {/* actions */}
+      {current && (
+        <View style={styles.actions}>
+          <TouchableOpacity onPress={next} style={styles.actionBtnSecondary} activeOpacity={0.8}>
+            <IconClose size={24} color={C.danger} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={like} activeOpacity={0.85}>
+            <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.actionBtnMain}>
+              <Text style={{ fontSize: 32 }}>🤝</Text>
+            </LinearGradient>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={next} style={styles.actionBtnSecondary} activeOpacity={0.8}>
+            <IconStar size={24} color={C.gold} />
+          </TouchableOpacity>
+        </View>
+      )}
+
+      {/* match overlay */}
+      {matched && (
+        <View style={styles.matchOverlay}>
+          <View style={styles.matchBox}>
+            <Text style={styles.matchTitle}>É um match!</Text>
+            <Text style={styles.matchSubtitle}>
+              Você e {matched.name.split(" ").slice(0, 2).join(" ")} demonstraram interesse.
+            </Text>
+            <View style={styles.matchAvatars}>
+              <Avatar initials="EU" grad={["#fb923c", "#ea580c"]} size={72} />
+              <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.matchHandshake}>
+                <Text style={{ fontSize: 24 }}>🤝</Text>
+              </LinearGradient>
+              <Avatar initials={matched.initials} grad={matched.grad} size={72} />
+            </View>
+            <TouchableOpacity onPress={() => setMatched(null)} activeOpacity={0.85}>
+              <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.matchChatBtn}>
+                <Text style={styles.matchChatBtnText}>Conversar agora</Text>
+              </LinearGradient>
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => setMatched(null)} style={{ marginTop: 12, alignItems: "center" }}>
+              <Text style={{ color: C.dim, fontSize: 13 }}>Continuar vendo perfis</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: C.bg },
+  subHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
+  pageTitle: { fontSize: 22, fontWeight: "700", color: C.ink },
+  pageSubtitle: { fontSize: 13, color: C.muted, marginTop: 2 },
+  countBadge: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 99, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
+  countText: { fontSize: 12, color: C.muted, fontWeight: "500" },
+  deckArea: { flex: 1, paddingHorizontal: 16 },
+  card: { borderRadius: 24, overflow: "hidden" },
+  glassCard: { backgroundColor: "rgba(255,255,255,0.065)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", minHeight: 400 },
+  cardMedia: { height: 160, justifyContent: "flex-end" },
+  compatBadge: { position: "absolute", top: 16, left: 16, flexDirection: "row", alignItems: "center", gap: 6, backgroundColor: "rgba(0,0,0,0.35)", paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99 },
+  compatText: { fontSize: 11, fontWeight: "700", color: C.gold },
+  avatarOverlap: { position: "absolute", bottom: -28, left: 20 },
+  cardBody: { paddingHorizontal: 20, paddingTop: 36, paddingBottom: 20 },
+  cardTitleRow: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: 8 },
+  cardName: { fontSize: 20, fontWeight: "700", color: C.ink, flex: 1 },
+  viewProfileBtn: { backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 6, borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
+  viewProfileText: { fontSize: 11, fontWeight: "600", color: C.muted },
+  cardArea: { color: C.brand, fontWeight: "600", fontSize: 14, marginTop: 2 },
+  cardMeta: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 8 },
+  cardMetaText: { color: C.muted, fontSize: 13 },
+  tagsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 12 },
+  reasonBox: { flexDirection: "row", alignItems: "center", gap: 8, backgroundColor: "rgba(255,255,255,0.045)", borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12, marginTop: 16 },
+  reasonText: { color: C.muted, fontSize: 13, flex: 1 },
+  actions: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, paddingVertical: 16, paddingBottom: 8 },
+  actionBtnSecondary: { width: 56, height: 56, borderRadius: 28, backgroundColor: "rgba(255,255,255,0.065)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", alignItems: "center", justifyContent: "center" },
+  actionBtnMain: { width: 72, height: 72, borderRadius: 36, alignItems: "center", justifyContent: "center" },
+  emptyCard: { backgroundColor: "rgba(255,255,255,0.065)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", borderRadius: 24, alignItems: "center", padding: 40, gap: 12, marginTop: 24 },
+  emptyIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: "rgba(234,88,12,0.15)", alignItems: "center", justifyContent: "center" },
+  emptyTitle: { fontSize: 18, fontWeight: "700", color: C.ink },
+  emptySubtitle: { fontSize: 13, color: C.muted, textAlign: "center", lineHeight: 20 },
+  restartBtn: { marginTop: 8, borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 20, paddingVertical: 10 },
+  restartBtnText: { color: C.muted, fontSize: 13, fontWeight: "600" },
+  matchOverlay: { ...StyleSheet.absoluteFillObject, backgroundColor: "rgba(0,0,0,0.7)", alignItems: "center", justifyContent: "center", padding: 32, zIndex: 50 },
+  matchBox: { width: "100%", maxWidth: 360, alignItems: "center" },
+  matchTitle: { fontSize: 32, fontWeight: "900", color: C.brandBright, letterSpacing: -0.5 },
+  matchSubtitle: { fontSize: 14, color: C.muted, textAlign: "center", marginTop: 8 },
+  matchAvatars: { flexDirection: "row", alignItems: "center", gap: 16, marginTop: 24 },
+  matchHandshake: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
+  matchChatBtn: { marginTop: 28, width: "100%", borderRadius: 16, paddingVertical: 16, alignItems: "center" },
+  matchChatBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+});

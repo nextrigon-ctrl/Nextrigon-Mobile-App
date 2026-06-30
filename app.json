@@ -1,0 +1,56 @@
+{
+  "expo": {
+    "name": "NEXTRIGON",
+    "slug": "nextrigon",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "scheme": "nextrigon",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#070c18"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.nextrigon.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Para enviar foto de perfil e documentos OAB.",
+        "NSPhotoLibraryUsageDescription": "Para selecionar foto de perfil."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#070c18"
+      },
+      "package": "com.nextrigon.app",
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
+      ]
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Para selecionar foto de perfil."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "2ed4c0e1-69a1-4001-b2b5-1ce6f19fcf1e"
+      }
+    },
+    "owner": "nextrigons-organization"
+  }
+}
