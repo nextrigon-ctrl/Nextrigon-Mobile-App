@@ -40,7 +40,8 @@
         {
           "photosPermission": "Para selecionar foto de perfil."
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

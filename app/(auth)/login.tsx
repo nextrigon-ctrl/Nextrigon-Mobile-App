@@ -5,8 +5,13 @@ import {
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { signIn } from "@/lib/auth-client";
+import * as WebBrowser from "expo-web-browser";
+import { signIn, authClient } from "@/lib/auth-client";
 import { C } from "@/components/ui";
+
+WebBrowser.maybeCompleteAuthSession();
+
+const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "";
 
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
@@ -14,6 +19,27 @@ export default function LoginScreen() {
   const [showPw, setShowPw] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+
+  async function handleGoogleLogin() {
+    setGoogleLoading(true);
+    try {
+      const url = `${API_URL}/api/auth/sign-in/social?provider=google&callbackURL=nextrigon://auth`;
+      const result = await WebBrowser.openAuthSessionAsync(url, "nextrigon://auth");
+      if (result.type === "success") {
+        const session = await authClient.getSession();
+        if (session?.data?.user) {
+          router.replace("/(app)/match");
+        } else {
+          setError("Não foi possível autenticar com Google. Tente novamente.");
+        }
+      }
+    } catch {
+      setError("Erro ao conectar com Google. Tente novamente.");
+    } finally {
+      setGoogleLoading(false);
+    }
+  }
 
   async function handleLogin() {
     setError("");
@@ -130,6 +156,29 @@ export default function LoginScreen() {
           <View style={styles.dividerLine} />
         </View>
 
+        {/* Google Sign-In */}
+        <TouchableOpacity
+          onPress={handleGoogleLogin}
+          disabled={googleLoading}
+          style={[styles.googleBtn, googleLoading && { opacity: 0.5 }]}
+          activeOpacity={0.85}
+        >
+          {googleLoading ? (
+            <ActivityIndicator color={C.ink} size="small" />
+          ) : (
+            <>
+              <Text style={styles.googleIcon}>G</Text>
+              <Text style={styles.googleBtnText}>Continuar com Google</Text>
+            </>
+          )}
+        </TouchableOpacity>
+
+        <View style={[styles.dividerRow, { marginTop: 12 }]}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>novo por aqui?</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
         <TouchableOpacity
           onPress={() => router.push("/(auth)/register")}
           style={styles.registerBtn}
@@ -185,6 +234,23 @@ const styles = StyleSheet.create({
   dividerRow: { flexDirection: "row", alignItems: "center", gap: 12, marginVertical: 24 },
   dividerLine: { flex: 1, height: 1, backgroundColor: C.line },
   dividerText: { fontSize: 12, color: C.dim },
+  googleBtn: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
+    backgroundColor: "rgba(255,255,255,0.06)",
+    paddingVertical: 15,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  googleIcon: {
+    fontSize: 16,
+    fontWeight: "900",
+    color: "#EA4335",
+  },
+  googleBtnText: { color: C.ink, fontWeight: "700", fontSize: 15 },
   registerBtn: {
     borderRadius: 16,
     borderWidth: 1,
