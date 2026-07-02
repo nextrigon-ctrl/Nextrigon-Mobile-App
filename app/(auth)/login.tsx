@@ -6,12 +6,11 @@ import {
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
-import { signIn, authClient } from "@/lib/auth-client";
+import * as SecureStore from "expo-secure-store";
+import { signIn } from "@/lib/auth-client";
 import { C } from "@/components/ui";
 
 WebBrowser.maybeCompleteAuthSession();
-
-const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "";
 
 export default function LoginScreen() {
   const [email, setEmail] = useState("");
@@ -24,11 +23,18 @@ export default function LoginScreen() {
   async function handleGoogleLogin() {
     setGoogleLoading(true);
     try {
-      const url = `${API_URL}/api/auth/sign-in/social?provider=google&callbackURL=nextrigon://auth`;
-      const result = await WebBrowser.openAuthSessionAsync(url, "nextrigon://auth");
-      if (result.type === "success") {
-        const session = await authClient.getSession();
-        if (session?.data?.user) {
+      const API_URL = process.env.EXPO_PUBLIC_API_URL ?? "";
+      // Open the backend OAuth entry point in the browser.
+      // It redirects to Google → user logs in → comes back to nextrigon://auth?token=xxx
+      const result = await WebBrowser.openAuthSessionAsync(
+        `${API_URL}/api/auth/mobile-google`,
+        "nextrigon://auth"
+      );
+      if (result.type === "success" && result.url) {
+        const params = new URL(result.url).searchParams;
+        const token = params.get("token");
+        if (token) {
+          await SecureStore.setItemAsync("better-auth.session_token", token);
           router.replace("/(app)/match");
         } else {
           setError("Não foi possível autenticar com Google. Tente novamente.");

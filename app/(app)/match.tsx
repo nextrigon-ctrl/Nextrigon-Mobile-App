@@ -1,25 +1,76 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View, Text, TouchableOpacity, StyleSheet,
   ScrollView, PanResponder, Animated, Dimensions,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
-import { lawyers, type Lawyer } from "@/lib/mock";
-import { C, Avatar, Stars, Tag, VerifiedBadge, IconClose, IconPin, IconBolt, IconStar } from "@/components/ui";
+import { apiFetch, useSession } from "@/lib/auth-client";
+import { C, Avatar, Tag, IconClose, IconPin, IconBolt, IconStar } from "@/components/ui";
 
 const { width: SCREEN_W } = Dimensions.get("window");
 
-function compat(l: Lawyer) {
-  return Math.min(99, Math.round(l.rating * 20));
+const GRADS: [string, string][] = [
+  ["#fb923c", "#ea580c"], ["#3256a8", "#1e3a8a"],
+  ["#7c3aed", "#4c1d95"], ["#0891b2", "#0e7490"],
+  ["#16a34a", "#15803d"], ["#dc2626", "#991b1b"],
+];
+
+type Profile = {
+  id: string;
+  name: string;
+  image: string | null;
+  bio: string | null;
+  areas: string[];
+  tags: string[];
+  city: string | null;
+  uf: string | null;
+};
+
+type Card = Profile & { initials: string; grad: [string, string]; area: string; compat: number };
+
+function toCard(p: Profile): Card {
+  const words = p.name.trim().split(" ");
+  const initials = ((words[0]?.[0] ?? "") + (words[words.length - 1]?.[0] ?? "")).toUpperCase();
+  const grad = GRADS[p.id.charCodeAt(0) % GRADS.length];
+  return { ...p, initials, grad, area: p.areas[0] ?? "Direito", compat: 70 + (p.id.charCodeAt(1) % 28) };
 }
 
 export default function MatchScreen() {
+  const { data: session } = useSession();
+  const [deck, setDeck] = useState<Card[]>([]);
   const [index, setIndex] = useState(0);
-  const [matched, setMatched] = useState<Lawyer | null>(null);
+  const [matched, setMatched] = useState<Card | null>(null);
+  const [matchedConvId, setMatchedConvId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const pan = useRef(new Animated.ValueXY()).current;
-  const deck = lawyers.slice(index);
-  const current = deck[0];
+
+  useEffect(() => {
+    apiFetch("/api/match")
+      .then(r => r.ok ? r.json() : [])
+      .then((profiles: Profile[]) => setDeck(profiles.map(toCard)))
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, []);
+
+  const current = deck[index];
+  const remaining = deck.slice(index);
+
+  const swipe = useCallback(async (card: Card, direction: "like" | "pass") => {
+    try {
+      const res = await apiFetch("/api/match/swipe", {
+        method: "POST",
+        body: JSON.stringify({ toUserId: card.id, direction }),
+      });
+      if (res.ok && direction === "like") {
+        const data = await res.json();
+        if (data.matched) {
+          setMatched(card);
+          setMatchedConvId(data.conversationId ?? null);
+        }
+      }
+    } catch {}
+  }, []);
 
   const panResponder = useRef(
     PanResponder.create({
@@ -29,12 +80,21 @@ export default function MatchScreen() {
         if (g.dx > 100) {
           Animated.timing(pan, { toValue: { x: SCREEN_W, y: g.dy }, duration: 200, useNativeDriver: false }).start(() => {
             pan.setValue({ x: 0, y: 0 });
-            setIndex(v => v + 1);
+            // eslint-disable-next-line react-hooks/exhaustive-deps
+            setIndex(v => {
+              const card = deck[v];
+              if (card) swipe(card, "like");
+              return v + 1;
+            });
           });
         } else if (g.dx < -100) {
           Animated.timing(pan, { toValue: { x: -SCREEN_W, y: g.dy }, duration: 200, useNativeDriver: false }).start(() => {
             pan.setValue({ x: 0, y: 0 });
-            setIndex(v => v + 1);
+            setIndex(v => {
+              const card = deck[v];
+              if (card) swipe(card, "pass");
+              return v + 1;
+            });
           });
         } else {
           Animated.spring(pan, { toValue: { x: 0, y: 0 }, useNativeDriver: false }).start();
@@ -43,10 +103,14 @@ export default function MatchScreen() {
     })
   ).current;
 
-  function next() { setIndex(v => v + 1); }
+  function pass() {
+    if (current) swipe(current, "pass");
+    setIndex(v => v + 1);
+  }
+
   function like() {
-    if (current?.mutual) setMatched(current);
-    next();
+    if (current) swipe(current, "like");
+    setIndex(v => v + 1);
   }
 
   const rotate = pan.x.interpolate({ inputRange: [-200, 200], outputRange: ["-8deg", "8deg"] });
@@ -60,13 +124,17 @@ export default function MatchScreen() {
           <Text style={styles.pageSubtitle}>Parceiros compatíveis com você</Text>
         </View>
         <View style={styles.countBadge}>
-          <Text style={styles.countText}>{deck.length} perfis</Text>
+          <Text style={styles.countText}>{remaining.length} perfis</Text>
         </View>
       </View>
 
       {/* deck */}
       <View style={styles.deckArea}>
-        {!current ? (
+        {loading ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptySubtitle}>Carregando perfis...</Text>
+          </View>
+        ) : !current ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
               <Text style={{ fontSize: 28 }}>🤝</Text>
@@ -82,7 +150,7 @@ export default function MatchScreen() {
         ) : (
           <View style={{ flex: 1, position: "relative" }}>
             {/* peeking cards behind */}
-            {deck.slice(1, 3).map((l, idx) => (
+            {deck.slice(index + 1, index + 3).map((l, idx) => (
               <View
                 key={l.id}
                 style={[styles.card, styles.glassCard, {
@@ -110,7 +178,7 @@ export default function MatchScreen() {
                 <LinearGradient colors={["transparent", "rgba(0,0,0,0.45)"]} style={StyleSheet.absoluteFill} />
                 <View style={styles.compatBadge}>
                   <IconStar size={12} color={C.gold} />
-                  <Text style={styles.compatText}>{compat(current)}% compatível</Text>
+                  <Text style={styles.compatText}>{current.compat}% compatível</Text>
                 </View>
                 <View style={styles.avatarOverlap}>
                   <Avatar initials={current.initials} grad={current.grad} size={72} />
@@ -130,24 +198,25 @@ export default function MatchScreen() {
                 </View>
                 <Text style={styles.cardArea}>{current.area}</Text>
 
-                <View style={styles.cardMeta}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                    <IconPin size={14} color={C.dim} />
-                    <Text style={styles.cardMetaText}>{current.city} · {current.uf}</Text>
+                {(current.city || current.uf) && (
+                  <View style={styles.cardMeta}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <IconPin size={14} color={C.dim} />
+                      <Text style={styles.cardMetaText}>{[current.city, current.uf].filter(Boolean).join(" · ")}</Text>
+                    </View>
                   </View>
-                  <Stars rating={current.rating} reviews={current.reviews} />
-                </View>
-
-                {current.verified && <VerifiedBadge />}
+                )}
 
                 <View style={styles.tagsRow}>
                   {current.tags.map(t => <Tag key={t}>{t}</Tag>)}
                 </View>
 
-                <View style={styles.reasonBox}>
-                  <IconBolt size={14} color={C.brand} />
-                  <Text style={styles.reasonText}>{current.reason}</Text>
-                </View>
+                {current.bio ? (
+                  <View style={styles.reasonBox}>
+                    <IconBolt size={14} color={C.brand} />
+                    <Text style={styles.reasonText} numberOfLines={3}>{current.bio}</Text>
+                  </View>
+                ) : null}
               </ScrollView>
             </Animated.View>
           </View>
@@ -155,9 +224,9 @@ export default function MatchScreen() {
       </View>
 
       {/* actions */}
-      {current && (
+      {current && !loading && (
         <View style={styles.actions}>
-          <TouchableOpacity onPress={next} style={styles.actionBtnSecondary} activeOpacity={0.8}>
+          <TouchableOpacity onPress={pass} style={styles.actionBtnSecondary} activeOpacity={0.8}>
             <IconClose size={24} color={C.danger} />
           </TouchableOpacity>
           <TouchableOpacity onPress={like} activeOpacity={0.85}>
@@ -165,7 +234,7 @@ export default function MatchScreen() {
               <Text style={{ fontSize: 32 }}>🤝</Text>
             </LinearGradient>
           </TouchableOpacity>
-          <TouchableOpacity onPress={next} style={styles.actionBtnSecondary} activeOpacity={0.8}>
+          <TouchableOpacity onPress={pass} style={styles.actionBtnSecondary} activeOpacity={0.8}>
             <IconStar size={24} color={C.gold} />
           </TouchableOpacity>
         </View>
@@ -180,13 +249,23 @@ export default function MatchScreen() {
               Você e {matched.name.split(" ").slice(0, 2).join(" ")} demonstraram interesse.
             </Text>
             <View style={styles.matchAvatars}>
-              <Avatar initials="EU" grad={["#fb923c", "#ea580c"]} size={72} />
+              <Avatar initials={session?.user?.name?.charAt(0)?.toUpperCase() ?? "EU"} grad={["#fb923c", "#ea580c"]} size={72} />
               <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.matchHandshake}>
                 <Text style={{ fontSize: 24 }}>🤝</Text>
               </LinearGradient>
               <Avatar initials={matched.initials} grad={matched.grad} size={72} />
             </View>
-            <TouchableOpacity onPress={() => setMatched(null)} activeOpacity={0.85}>
+            <TouchableOpacity
+              onPress={() => {
+                setMatched(null);
+                if (matchedConvId) {
+                  router.push({ pathname: "/(app)/chat/[id]", params: { id: matchedConvId, name: matched.name, initials: matched.initials, grad: JSON.stringify(matched.grad) } });
+                } else {
+                  router.push("/(app)/chat/");
+                }
+              }}
+              activeOpacity={0.85}
+            >
               <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.matchChatBtn}>
                 <Text style={styles.matchChatBtnText}>Conversar agora</Text>
               </LinearGradient>

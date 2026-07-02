@@ -1,34 +1,84 @@
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View, Text, TextInput, TouchableOpacity, FlatList,
   StyleSheet, KeyboardAvoidingView, Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useLocalSearchParams, router } from "expo-router";
+import { apiFetch, useSession } from "@/lib/auth-client";
 import { C, Avatar, IconChevron } from "@/components/ui";
 
-type Message = { id: string; mine: boolean; text: string; time: string };
-
-const MOCK_MSGS: Message[] = [
-  { id: "1", mine: false, text: "Olá! Tudo bem? Vi seu perfil e acho que podemos colaborar.", time: "09:30" },
-  { id: "2", mine: true, text: "Oi! Com certeza, estou aberto a parcerias nessa área.", time: "09:32" },
-  { id: "3", mine: false, text: "Claro. Segue a proposta para análise.", time: "09:42" },
-];
+type MsgType = { id: string; senderId: string; type: string; content: string | null; fileUrl: string | null; createdAt: string };
 
 export default function ChatDetailScreen() {
-  const { id, name, initials, grad } = useLocalSearchParams<{ id: string; name: string; initials: string; grad: string }>();
+  const { id: convId, name, initials, grad } = useLocalSearchParams<{ id: string; name: string; initials: string; grad: string }>();
   const parsedGrad: [string, string] = grad ? JSON.parse(grad) : ["#fb923c", "#ea580c"];
-  const [messages, setMessages] = useState<Message[]>(MOCK_MSGS);
-  const [text, setText] = useState("");
-  const listRef = useRef<FlatList>(null);
+  const { data: session } = useSession();
+  const myId = session?.user?.id;
 
-  function send() {
-    if (!text.trim()) return;
-    const now = new Date();
-    const time = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}`;
-    setMessages(prev => [...prev, { id: Date.now().toString(), mine: true, text: text.trim(), time }]);
+  const [messages, setMessages] = useState<MsgType[]>([]);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const listRef = useRef<FlatList>(null);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const fetchMessages = useCallback(async () => {
+    if (!convId) return;
+    try {
+      const res = await apiFetch(`/api/chat/${convId}/messages`);
+      if (res.ok) {
+        const data: MsgType[] = await res.json();
+        setMessages(data);
+      }
+    } catch {}
+  }, [convId]);
+
+  useEffect(() => {
+    fetchMessages();
+    pollRef.current = setInterval(fetchMessages, 3000);
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
+  }, [fetchMessages]);
+
+  useEffect(() => {
+    if (messages.length > 0) {
+      setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+    }
+  }, [messages]);
+
+  async function send() {
+    const trimmed = text.trim();
+    if (!trimmed || sending || !convId) return;
+    setSending(true);
     setText("");
-    setTimeout(() => listRef.current?.scrollToEnd({ animated: true }), 100);
+
+    const optimistic: MsgType = {
+      id: `opt-${Date.now()}`,
+      senderId: myId ?? "__me__",
+      type: "text",
+      content: trimmed,
+      fileUrl: null,
+      createdAt: new Date().toISOString(),
+    };
+    setMessages(prev => [...prev, optimistic]);
+
+    try {
+      await apiFetch(`/api/chat/${convId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ type: "text", content: trimmed }),
+      });
+      await fetchMessages();
+    } catch {}
+    setSending(false);
+  }
+
+  function isMe(senderId: string) {
+    if (myId) return senderId === myId;
+    return senderId === "__me__";
+  }
+
+  function formatTime(iso: string) {
+    const d = new Date(iso);
+    return `${d.getHours().toString().padStart(2, "0")}:${d.getMinutes().toString().padStart(2, "0")}`;
   }
 
   return (
@@ -48,21 +98,29 @@ export default function ChatDetailScreen() {
         keyExtractor={m => m.id}
         contentContainerStyle={{ padding: 16, gap: 10 }}
         onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: false })}
-        renderItem={({ item }) => (
-          <View style={[styles.bubble, item.mine ? styles.bubbleMine : styles.bubbleTheirs]}>
-            {item.mine ? (
-              <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.bubbleInner}>
-                <Text style={styles.bubbleTextMine}>{item.text}</Text>
-                <Text style={styles.bubbleTime}>{item.time}</Text>
-              </LinearGradient>
-            ) : (
-              <View style={[styles.bubbleInner, styles.bubbleInnerTheirs]}>
-                <Text style={styles.bubbleTextTheirs}>{item.text}</Text>
-                <Text style={[styles.bubbleTime, { color: C.dim }]}>{item.time}</Text>
-              </View>
-            )}
-          </View>
-        )}
+        ListEmptyComponent={
+          <Text style={{ color: C.dim, fontSize: 12, textAlign: "center", marginTop: 40 }}>
+            Nenhuma mensagem ainda. Diga olá!
+          </Text>
+        }
+        renderItem={({ item }) => {
+          const mine = isMe(item.senderId);
+          return (
+            <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
+              {mine ? (
+                <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.bubbleInner}>
+                  <Text style={styles.bubbleTextMine}>{item.content}</Text>
+                  <Text style={styles.bubbleTime}>{formatTime(item.createdAt)}</Text>
+                </LinearGradient>
+              ) : (
+                <View style={[styles.bubbleInner, styles.bubbleInnerTheirs]}>
+                  <Text style={styles.bubbleTextTheirs}>{item.content}</Text>
+                  <Text style={[styles.bubbleTime, { color: C.dim }]}>{formatTime(item.createdAt)}</Text>
+                </View>
+              )}
+            </View>
+          );
+        }}
       />
 
       {/* input */}
@@ -76,10 +134,10 @@ export default function ChatDetailScreen() {
           multiline
           maxLength={1000}
         />
-        <TouchableOpacity onPress={send} disabled={!text.trim()} activeOpacity={0.8}>
+        <TouchableOpacity onPress={send} disabled={!text.trim() || sending} activeOpacity={0.8}>
           <LinearGradient
             colors={["#fb923c", "#ea580c"]}
-            style={[styles.sendBtn, !text.trim() && { opacity: 0.4 }]}
+            style={[styles.sendBtn, (!text.trim() || sending) && { opacity: 0.4 }]}
           >
             <Text style={styles.sendIcon}>↑</Text>
           </LinearGradient>
