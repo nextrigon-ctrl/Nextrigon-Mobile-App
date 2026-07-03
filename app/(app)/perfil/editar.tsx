@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  View, Text, TextInput, TouchableOpacity, StyleSheet, Image,
   ScrollView, ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
@@ -8,13 +8,22 @@ import * as ImagePicker from "expo-image-picker";
 import { router } from "expo-router";
 import { useSession } from "@/lib/auth-client";
 import { apiFetch } from "@/lib/auth-client";
-import { C, IconChevron } from "@/components/ui";
+import { C, IconChevron, Avatar } from "@/components/ui";
 
-const AREAS = ["Civil", "Penal", "Trabalhista", "Tributário", "Empresarial", "Família", "Consumidor", "Outro"];
+const AREAS = [
+  "Direito Civil", "Direito Penal", "Direito Trabalhista", "Direito Tributário",
+  "Direito Empresarial", "Direito de Família", "Direito Imobiliário",
+  "Direito do Consumidor", "Direito Previdenciário", "Direito Ambiental",
+  "Direito Digital", "Direito Constitucional", "Direito Administrativo",
+  "Direito Internacional", "Compliance", "M&A", "Recuperação Judicial",
+];
 const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
 export default function EditarPerfilScreen() {
-  const { data: session } = useSession();
+  const { data: session, refetch: refetchSession } = useSession();
+  const [nome, setNome] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [bio, setBio] = useState("");
   const [objective, setObjective] = useState("");
   const [selectedAreas, setSelectedAreas] = useState<string[]>([]);
@@ -22,6 +31,11 @@ export default function EditarPerfilScreen() {
   const [uf, setUf] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (session?.user?.name) setNome(session.user.name);
+    if (session?.user?.image) setImageUrl(session.user.image);
+  }, [session]);
 
   useEffect(() => {
     loadProfile();
@@ -47,8 +61,9 @@ export default function EditarPerfilScreen() {
     try {
       await apiFetch("/api/perfil", {
         method: "PATCH",
-        body: JSON.stringify({ bio, objective, areas: selectedAreas, city, uf }),
+        body: JSON.stringify({ nome, imageUrl, bio, objective, areas: selectedAreas, city, uf }),
       });
+      await refetchSession();
       Alert.alert("Perfil salvo!", "Suas informações foram atualizadas.");
       router.back();
     } catch {
@@ -58,6 +73,49 @@ export default function EditarPerfilScreen() {
 
   function toggleArea(a: string) {
     setSelectedAreas(prev => prev.includes(a) ? prev.filter(x => x !== a) : [...prev, a]);
+  }
+
+  function handleChangePhoto() {
+    Alert.alert(
+      "Foto de perfil",
+      "Como deseja enviar a foto?",
+      [
+        { text: "Tirar foto", onPress: () => pickAvatar("camera") },
+        { text: "Escolher da galeria", onPress: () => pickAvatar("library") },
+        { text: "Cancelar", style: "cancel" },
+      ]
+    );
+  }
+
+  async function pickAvatar(source: "camera" | "library") {
+    let result: ImagePicker.ImagePickerResult;
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert("Permissão necessária", "Autorize o acesso à câmera para tirar a foto.");
+        return;
+      }
+      result = await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] });
+    } else {
+      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8, base64: true, allowsEditing: true, aspect: [1, 1] });
+    }
+    if (result.canceled) return;
+
+    setUploadingPhoto(true);
+    try {
+      const dataUri = `data:image/jpeg;base64,${result.assets[0].base64}`;
+      const res = await apiFetch("/api/upload", {
+        method: "POST",
+        body: JSON.stringify({ type: "avatar", data: dataUri, mime: "image/jpeg" }),
+      });
+      const data = await res.json();
+      if (res.ok && data.url) setImageUrl(data.url);
+      else Alert.alert("Erro", "Não foi possível enviar a foto.");
+    } catch {
+      Alert.alert("Erro", "Sem conexão. Tente novamente.");
+    } finally {
+      setUploadingPhoto(false);
+    }
   }
 
   if (loading) {
@@ -79,7 +137,30 @@ export default function EditarPerfilScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.label}>Sobre mim</Text>
+        <View style={styles.avatarRow}>
+          <TouchableOpacity onPress={handleChangePhoto} disabled={uploadingPhoto} activeOpacity={0.8} style={styles.avatarWrap}>
+            {imageUrl ? (
+              <Image source={{ uri: imageUrl }} style={styles.avatarImg} />
+            ) : (
+              <Avatar initials={(nome || "EU").split(" ").slice(0, 2).map(n => n[0]).join("").toUpperCase()} grad={["#fb923c", "#ea580c"]} size={80} />
+            )}
+            <View style={styles.avatarEditBadge}>
+              {uploadingPhoto ? <ActivityIndicator size="small" color={C.ink} /> : <Text style={{ fontSize: 14 }}>📷</Text>}
+            </View>
+          </TouchableOpacity>
+          <Text style={styles.avatarHint}>Toque na câmera para alterar</Text>
+        </View>
+
+        <Text style={styles.label}>Nome completo</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="Dr. João Silva"
+          placeholderTextColor={C.dim}
+          value={nome}
+          onChangeText={setNome}
+        />
+
+        <Text style={[styles.label, { marginTop: 20 }]}>Sobre mim</Text>
         <TextInput
           style={[styles.input, { height: 90, textAlignVertical: "top" }]}
           placeholder="Conte um pouco sobre você e sua atuação..."
@@ -170,4 +251,13 @@ const styles = StyleSheet.create({
   ufBtnTextActive: { color: "#fff", fontSize: 12, fontWeight: "700" },
   saveBtn: { borderRadius: 16, paddingVertical: 16, alignItems: "center" },
   saveBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+  avatarRow: { alignItems: "center", gap: 8, marginBottom: 24 },
+  avatarWrap: { position: "relative" },
+  avatarImg: { width: 80, height: 80, borderRadius: 20 },
+  avatarEditBadge: {
+    position: "absolute", bottom: -6, right: -6, width: 32, height: 32, borderRadius: 12,
+    backgroundColor: "rgba(255,255,255,0.08)", borderWidth: 1, borderColor: C.line,
+    alignItems: "center", justifyContent: "center",
+  },
+  avatarHint: { fontSize: 11, color: C.dim },
 });
