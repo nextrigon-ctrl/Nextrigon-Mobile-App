@@ -52,6 +52,12 @@
         "projectId": "2ed4c0e1-69a1-4001-b2b5-1ce6f19fcf1e"
       }
     },
-    "owner": "nextrigons-organization"
+    "owner": "nextrigons-organization",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/2ed4c0e1-69a1-4001-b2b5-1ce6f19fcf1e"
+    }
   }
 }

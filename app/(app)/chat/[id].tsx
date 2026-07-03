@@ -1,9 +1,12 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View, Text, TextInput, TouchableOpacity, FlatList,
-  StyleSheet, KeyboardAvoidingView, Platform,
+  StyleSheet, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Linking,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
 import { useLocalSearchParams, router } from "expo-router";
 import { apiFetch, useSession } from "@/lib/auth-client";
 import { C, Avatar, IconChevron } from "@/components/ui";
@@ -19,6 +22,7 @@ export default function ChatDetailScreen() {
   const [messages, setMessages] = useState<MsgType[]>([]);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const listRef = useRef<FlatList>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -45,30 +49,109 @@ export default function ChatDetailScreen() {
     }
   }, [messages]);
 
+  async function sendMessage(content?: string, fileUrl?: string, type: string = "text") {
+    if (!convId) return;
+    const optimistic: MsgType = {
+      id: `opt-${Date.now()}`,
+      senderId: myId ?? "__me__",
+      type,
+      content: content ?? null,
+      fileUrl: fileUrl ?? null,
+      createdAt: new Date().toISOString(),
+    };
+    setMessages(prev => [...prev, optimistic]);
+    try {
+      await apiFetch(`/api/chat/${convId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ type, content, fileUrl }),
+      });
+      await fetchMessages();
+    } catch {}
+  }
+
   async function send() {
     const trimmed = text.trim();
     if (!trimmed || sending || !convId) return;
     setSending(true);
     setText("");
-
-    const optimistic: MsgType = {
-      id: `opt-${Date.now()}`,
-      senderId: myId ?? "__me__",
-      type: "text",
-      content: trimmed,
-      fileUrl: null,
-      createdAt: new Date().toISOString(),
-    };
-    setMessages(prev => [...prev, optimistic]);
-
-    try {
-      await apiFetch(`/api/chat/${convId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({ type: "text", content: trimmed }),
-      });
-      await fetchMessages();
-    } catch {}
+    await sendMessage(trimmed);
     setSending(false);
+  }
+
+  function handleAttach() {
+    Alert.alert(
+      "Anexar",
+      "O que deseja enviar?",
+      [
+        { text: "Tirar foto", onPress: () => attachImage("camera") },
+        { text: "Foto da galeria", onPress: () => attachImage("library") },
+        { text: "Documento", onPress: attachDocument },
+        { text: "Cancelar", style: "cancel" },
+      ]
+    );
+  }
+
+  async function attachImage(source: "camera" | "library") {
+    let result: ImagePicker.ImagePickerResult;
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert("Permissão necessária", "Autorize o acesso à câmera para tirar a foto.");
+        return;
+      }
+      result = await ImagePicker.launchCameraAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7, base64: true });
+    } else {
+      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.7, base64: true });
+    }
+    if (result.canceled) return;
+
+    setUploading(true);
+    try {
+      const asset = result.assets[0];
+      const dataUri = `data:image/jpeg;base64,${asset.base64}`;
+      const res = await apiFetch("/api/upload", {
+        method: "POST",
+        body: JSON.stringify({ type: "avatar", data: dataUri, mime: "image/jpeg" }),
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        await sendMessage(asset.fileName ?? "foto.jpg", data.url, "file");
+      } else {
+        Alert.alert("Erro", "Não foi possível enviar a foto.");
+      }
+    } catch {
+      Alert.alert("Erro", "Sem conexão. Tente novamente.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function attachDocument() {
+    const result = await DocumentPicker.getDocumentAsync({
+      type: ["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    });
+    if (result.canceled) return;
+
+    setUploading(true);
+    try {
+      const file = result.assets[0];
+      const base64 = await FileSystem.readAsStringAsync(file.uri, { encoding: FileSystem.EncodingType.Base64 });
+      const dataUri = `data:${file.mimeType ?? "application/octet-stream"};base64,${base64}`;
+      const res = await apiFetch("/api/upload", {
+        method: "POST",
+        body: JSON.stringify({ type: "doc", data: dataUri, mime: file.mimeType ?? "application/octet-stream" }),
+      });
+      const data = await res.json();
+      if (res.ok && data.url) {
+        await sendMessage(file.name, data.url, "file");
+      } else {
+        Alert.alert("Erro", "Não foi possível enviar o documento.");
+      }
+    } catch {
+      Alert.alert("Erro", "Sem conexão. Tente novamente.");
+    } finally {
+      setUploading(false);
+    }
   }
 
   function isMe(senderId: string) {
@@ -105,6 +188,23 @@ export default function ChatDetailScreen() {
         }
         renderItem={({ item }) => {
           const mine = isMe(item.senderId);
+          if (item.type === "file" && item.fileUrl) {
+            const name = item.content ?? "Arquivo";
+            const ext = (name.split(".").pop() ?? "FILE").toUpperCase();
+            return (
+              <TouchableOpacity
+                onPress={() => Linking.openURL(item.fileUrl!)}
+                style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs, styles.fileBubble]}
+                activeOpacity={0.8}
+              >
+                <View style={styles.fileIcon}><Text style={styles.fileIconText}>{ext}</Text></View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.fileName} numberOfLines={1}>{name}</Text>
+                  <Text style={styles.fileHint}>Toque para abrir</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }
           return (
             <View style={[styles.bubble, mine ? styles.bubbleMine : styles.bubbleTheirs]}>
               {mine ? (
@@ -125,6 +225,9 @@ export default function ChatDetailScreen() {
 
       {/* input */}
       <View style={styles.inputBar}>
+        <TouchableOpacity onPress={handleAttach} disabled={uploading} style={styles.attachBtn} activeOpacity={0.7}>
+          {uploading ? <ActivityIndicator size="small" color={C.dim} /> : <Text style={styles.attachIcon}>📎</Text>}
+        </TouchableOpacity>
         <TextInput
           style={styles.input}
           placeholder="Mensagem..."
@@ -193,4 +296,11 @@ const styles = StyleSheet.create({
   },
   sendBtn: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   sendIcon: { color: "#fff", fontSize: 18, fontWeight: "700" },
+  attachBtn: { width: 40, height: 40, alignItems: "center", justifyContent: "center" },
+  attachIcon: { fontSize: 20 },
+  fileBubble: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: "rgba(255,255,255,0.065)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", borderRadius: 18, paddingHorizontal: 12, paddingVertical: 10, maxWidth: "78%" },
+  fileIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: C.brand, alignItems: "center", justifyContent: "center" },
+  fileIconText: { color: "#fff", fontSize: 10, fontWeight: "700" },
+  fileName: { color: C.ink, fontSize: 13, fontWeight: "600" },
+  fileHint: { color: C.dim, fontSize: 11, marginTop: 1 },
 });
