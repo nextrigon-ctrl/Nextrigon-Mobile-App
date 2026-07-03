@@ -13,6 +13,12 @@ type PixData = {
   planId: string;
 };
 
+const BOOST_PACKS = [
+  { id: "b1", label: "1 Boost", price: "R$ 19" },
+  { id: "b5", label: "5 Boosts", price: "R$ 69" },
+  { id: "b10", label: "10 Boosts", price: "R$ 119" },
+];
+
 const PLANS = [
   { id: "starter", name: "Starter", price: "Grátis", features: ["5 matches/mês", "Chat básico", "1 projeto ativo"] },
   {
@@ -49,6 +55,37 @@ export default function CarteiraScreen() {
   const [pix, setPix] = useState<PixData | null>(null);
   const [pixConfirming, setPixConfirming] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [boostAtivo, setBoostAtivo] = useState<{ expiresAt: string } | null>(null);
+  const [ativandoBoost, setAtivandoBoost] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/api/monetizacao/boost")
+      .then(r => r.ok ? r.json() : null)
+      .then(d => d?.boostAtivo && setBoostAtivo(d.boostAtivo))
+      .catch(() => {});
+  }, []);
+
+  async function ativarBoost() {
+    setAtivandoBoost(true);
+    try {
+      const res = await apiFetch("/api/monetizacao/boost", { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        setBoostAtivo({ expiresAt: data.expiresAt });
+        Alert.alert("🚀 Boost ativado!", "Seu perfil estará em destaque por 24 horas.");
+      } else {
+        Alert.alert("Erro", data.error ?? "Erro ao ativar boost.");
+      }
+    } catch {
+      Alert.alert("Erro", "Sem conexão. Tente novamente.");
+    } finally {
+      setAtivandoBoost(false);
+    }
+  }
+
+  const boostExpiraEm = boostAtivo?.expiresAt
+    ? new Date(boostAtivo.expiresAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })
+    : null;
 
   function refreshPlan() {
     return apiFetch("/api/perfil/plano")
@@ -137,6 +174,7 @@ export default function CarteiraScreen() {
   }
 
   const planLabel = currentPlan === "pro" ? "Pro" : currentPlan === "elite" ? "Elite" : "Starter";
+  const isPaid = currentPlan === "pro" || currentPlan === "elite";
 
   return (
     <View style={styles.root}>
@@ -161,6 +199,53 @@ export default function CarteiraScreen() {
             </>
           )}
         </LinearGradient>
+
+        {/* Boost Profissional */}
+        <View style={styles.boostCard}>
+          <View style={styles.boostHeader}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.boostTitle}>🚀 Boost Profissional</Text>
+              <Text style={styles.boostSubtitle}>Destaque seu perfil por 24 horas</Text>
+            </View>
+            {isPaid && !boostAtivo && (
+              <Text style={styles.boostQuota}>{currentPlan === "elite" ? "5/mês" : "2/mês"}</Text>
+            )}
+            {boostAtivo && (
+              <View style={styles.boostActiveBadge}>
+                <Text style={styles.boostActiveText}>Ativo até {boostExpiraEm}</Text>
+              </View>
+            )}
+          </View>
+
+          {isPaid ? (
+            boostAtivo ? (
+              <View style={styles.boostActiveBox}>
+                <Text style={styles.boostActiveBoxText}>Seu perfil está em destaque nas buscas até às {boostExpiraEm}</Text>
+              </View>
+            ) : (
+              <TouchableOpacity onPress={ativarBoost} disabled={ativandoBoost} activeOpacity={0.85}>
+                <LinearGradient colors={["#fb923c", "#ea580c"]} style={[styles.boostBtn, ativandoBoost && { opacity: 0.6 }]}>
+                  {ativandoBoost ? <ActivityIndicator color="#fff" size="small" /> : <Text style={styles.boostBtnText}>🚀 Ativar Boost agora</Text>}
+                </LinearGradient>
+              </TouchableOpacity>
+            )
+          ) : (
+            <>
+              <Text style={styles.boostDesc}>
+                Perfis impulsionados recebem até 5× mais visualizações e solicitações de conexão.
+              </Text>
+              <View style={{ flexDirection: "row", gap: 8 }}>
+                {BOOST_PACKS.map(pack => (
+                  <View key={pack.id} style={styles.boostPack}>
+                    <Text style={styles.boostPackLabel}>{pack.label}</Text>
+                    <Text style={styles.boostPackPrice}>{pack.price}</Text>
+                  </View>
+                ))}
+              </View>
+              <Text style={styles.boostFooterNote}>Ou incluso nos planos Pro e Elite</Text>
+            </>
+          )}
+        </View>
 
         <Text style={styles.sectionTitle}>Upgrade de plano</Text>
 
@@ -308,6 +393,22 @@ const styles = StyleSheet.create({
   planBtnTextActive: { color: "#fff", fontWeight: "700", fontSize: 14 },
   planBtnText: { color: C.muted, fontWeight: "600", fontSize: 14 },
   mpNote: { textAlign: "center", color: C.dim, fontSize: 11, marginTop: 4 },
+  boostCard: { backgroundColor: "rgba(255,255,255,0.065)", borderWidth: 1, borderColor: "rgba(255,255,255,0.08)", borderRadius: 22, padding: 16 },
+  boostHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 10, gap: 8 },
+  boostTitle: { fontSize: 14, fontWeight: "700", color: C.ink },
+  boostSubtitle: { fontSize: 12, color: C.muted, marginTop: 2 },
+  boostQuota: { fontSize: 12, color: C.muted },
+  boostActiveBadge: { backgroundColor: "rgba(45,212,127,0.15)", borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  boostActiveText: { fontSize: 11, fontWeight: "700", color: C.success },
+  boostBtn: { borderRadius: 16, paddingVertical: 13, alignItems: "center" },
+  boostBtnText: { color: "#fff", fontWeight: "700", fontSize: 14 },
+  boostActiveBox: { backgroundColor: "rgba(45,212,127,0.08)", borderWidth: 1, borderColor: "rgba(45,212,127,0.2)", borderRadius: 16, paddingVertical: 10, paddingHorizontal: 12, alignItems: "center" },
+  boostActiveBoxText: { fontSize: 12, color: C.success, fontWeight: "500", textAlign: "center" },
+  boostDesc: { fontSize: 12, color: C.muted, marginBottom: 12, lineHeight: 18 },
+  boostPack: { flex: 1, backgroundColor: "rgba(255,255,255,0.045)", borderWidth: 1, borderColor: C.line, borderRadius: 16, paddingVertical: 10, alignItems: "center" },
+  boostPackLabel: { fontSize: 12, fontWeight: "700", color: C.ink },
+  boostPackPrice: { fontSize: 11, fontWeight: "600", color: C.brand, marginTop: 2 },
+  boostFooterNote: { textAlign: "center", fontSize: 11, color: C.dim, marginTop: 8 },
   pixLink: { textAlign: "center", color: C.brand, fontSize: 13, fontWeight: "600" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
   modalCard: {
