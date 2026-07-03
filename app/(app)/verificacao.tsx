@@ -11,13 +11,17 @@ import { apiFetch } from "@/lib/auth-client";
 
 const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
 
+type Resultado = { valido: boolean; nome?: string; mensagem: string };
+
 export default function VerificacaoScreen() {
   const [oabNumber, setOabNumber] = useState("");
   const [oabUf, setOabUf] = useState("SP");
   const [docUri, setDocUri] = useState<string | null>(null);
+  const [docBase64, setDocBase64] = useState<string | null>(null);
   const [selfieUri, setSelfieUri] = useState<string | null>(null);
+  const [selfieBase64, setSelfieBase64] = useState<string | null>(null);
   const [loading, setSaving] = useState(false);
-  const [done, setDone] = useState(false);
+  const [resultado, setResultado] = useState<Resultado | null>(null);
 
   async function pickImage(type: "doc" | "selfie") {
     Alert.alert(
@@ -42,44 +46,71 @@ export default function VerificacaoScreen() {
       result = await ImagePicker.launchCameraAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         quality: 0.8,
+        base64: true,
         cameraType: type === "selfie" ? ImagePicker.CameraType.front : ImagePicker.CameraType.back,
       });
     } else {
-      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8, base64: true });
     }
     if (!result.canceled) {
-      if (type === "doc") setDocUri(result.assets[0].uri);
-      else setSelfieUri(result.assets[0].uri);
+      const asset = result.assets[0];
+      const dataUri = `data:image/jpeg;base64,${asset.base64}`;
+      if (type === "doc") { setDocUri(asset.uri); setDocBase64(dataUri); }
+      else { setSelfieUri(asset.uri); setSelfieBase64(dataUri); }
     }
   }
 
   async function handleSubmit() {
-    if (!oabNumber.trim()) { Alert.alert("Atenção", "Informe o número da OAB."); return; }
+    if (!oabNumber.trim() || !oabUf.trim()) { Alert.alert("Atenção", "Informe o número e a seccional da OAB."); return; }
+    if (!docBase64) { Alert.alert("Atenção", "Envie a foto da sua carteira OAB."); return; }
+    if (!selfieBase64) { Alert.alert("Atenção", "Tire uma selfie para validação."); return; }
     setSaving(true);
     try {
-      const res = await apiFetch("/api/verificar-oab", {
+      await apiFetch("/api/upload", {
         method: "POST",
-        body: JSON.stringify({ oabNumber: oabNumber.trim(), oabUf }),
+        body: JSON.stringify({ type: "doc", data: docBase64, mime: "image/jpeg" }),
       });
-      if (res.ok) { setDone(true); }
-      else { Alert.alert("Erro", "Não foi possível enviar. Tente novamente."); }
+      await apiFetch("/api/upload", {
+        method: "POST",
+        body: JSON.stringify({ type: "selfie", data: selfieBase64, mime: "image/jpeg" }),
+      });
+
+      const verRes = await apiFetch("/api/verificar-oab", {
+        method: "POST",
+        body: JSON.stringify({ oab_numero: oabNumber.trim(), oab_uf: oabUf }),
+      });
+      const data = await verRes.json();
+      if (!verRes.ok) {
+        Alert.alert("Erro", data.detail ?? "Não foi possível enviar. Tente novamente.");
+        return;
+      }
+      setResultado(data);
     } catch { Alert.alert("Erro", "Sem conexão. Tente novamente."); }
     finally { setSaving(false); }
   }
 
-  if (done) {
+  if (resultado) {
     return (
       <View style={[styles.root, { alignItems: "center", justifyContent: "center", padding: 32 }]}>
-        <IconCheck size={56} color={C.success} />
-        <Text style={[styles.title, { marginTop: 20 }]}>Solicitação enviada!</Text>
-        <Text style={[styles.subtitle, { textAlign: "center" }]}>
-          Nossa equipe analisará sua OAB em até 2 dias úteis e você será notificado.
+        {resultado.valido
+          ? <IconCheck size={56} color={C.success} />
+          : <Text style={{ fontSize: 48, color: C.danger }}>✕</Text>
+        }
+        <Text style={[styles.title, { marginTop: 20 }]}>
+          {resultado.valido ? "OAB verificada!" : "Não encontrada"}
         </Text>
+        {resultado.nome && <Text style={[styles.subtitle, { color: C.brand, fontWeight: "700" }]}>{resultado.nome}</Text>}
+        <Text style={[styles.subtitle, { textAlign: "center" }]}>{resultado.mensagem}</Text>
         <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 32, width: "100%" }}>
           <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.btn}>
             <Text style={styles.btnText}>Voltar ao perfil</Text>
           </LinearGradient>
         </TouchableOpacity>
+        {!resultado.valido && (
+          <TouchableOpacity onPress={() => setResultado(null)} style={{ marginTop: 12 }}>
+            <Text style={{ color: C.dim, fontSize: 13 }}>Tentar novamente</Text>
+          </TouchableOpacity>
+        )}
       </View>
     );
   }
@@ -138,9 +169,17 @@ export default function VerificacaoScreen() {
           <Text style={styles.uploadBtnText}>{selfieUri ? "✓ Selfie selecionada" : "Selecionar selfie"}</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity onPress={handleSubmit} disabled={!oabNumber.trim() || loading} activeOpacity={0.85} style={{ marginTop: 28 }}>
-          <LinearGradient colors={["#fb923c", "#ea580c"]} style={[styles.btn, (!oabNumber.trim() || loading) && { opacity: 0.4 }]}>
-            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Enviar para análise</Text>}
+        <TouchableOpacity
+          onPress={handleSubmit}
+          disabled={!oabNumber.trim() || !docBase64 || !selfieBase64 || loading}
+          activeOpacity={0.85}
+          style={{ marginTop: 28 }}
+        >
+          <LinearGradient
+            colors={["#fb923c", "#ea580c"]}
+            style={[styles.btn, (!oabNumber.trim() || !docBase64 || !selfieBase64 || loading) && { opacity: 0.4 }]}
+          >
+            {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.btnText}>Verificar OAB</Text>}
           </LinearGradient>
         </TouchableOpacity>
 
