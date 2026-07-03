@@ -86,6 +86,7 @@ export default function AppLayout() {
         <Tabs.Screen name="chat" />
         <Tabs.Screen name="perfil" />
         <Tabs.Screen name="verificacao" options={{ href: null }} />
+        <Tabs.Screen name="oportunidades" options={{ href: null }} />
       </Tabs>
     </View>
   );

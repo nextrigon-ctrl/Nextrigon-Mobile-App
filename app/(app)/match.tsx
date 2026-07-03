@@ -149,6 +149,23 @@ export default function MatchScreen() {
 
   return (
     <View style={styles.root}>
+      {/* FOMO Banner */}
+      {((stats?.likesRecebidos ?? 0) > 0 || (stats?.likesSemana ?? 0) > 0) && (
+        <TouchableOpacity onPress={() => router.push("/(app)/oportunidades")} activeOpacity={0.85} style={styles.fomoBanner}>
+          <View style={styles.fomoIcon}><Text style={{ fontSize: 18 }}>🔥</Text></View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.fomoText} numberOfLines={1}>
+              {(stats?.likesSemana ?? 0) > 0
+                ? `${stats!.likesSemana} profissional${stats!.likesSemana > 1 ? "is" : ""} quer trabalhar com você`
+                : `${stats!.likesRecebidos} oportunidade${stats!.likesRecebidos > 1 ? "s" : ""} recebida${stats!.likesRecebidos > 1 ? "s" : ""}`}
+            </Text>
+            <Text style={styles.fomoSub} numberOfLines={1}>
+              {plano === "free" ? "Assine o Pro para ver quem são →" : "Ver oportunidades →"}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      )}
+
       {/* sub-header */}
       <View style={styles.subHeader}>
         <View>
@@ -433,6 +450,10 @@ const styles = StyleSheet.create({
   matchChatBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
   countBadgeLow: { backgroundColor: "rgba(251,91,107,0.15)", borderColor: "transparent" },
   countTextLow: { color: C.danger },
+  fomoBanner: { flexDirection: "row", alignItems: "center", gap: 12, marginHorizontal: 20, marginTop: 8, marginBottom: 4, backgroundColor: "rgba(234,88,12,0.1)", borderWidth: 1, borderColor: "rgba(234,88,12,0.3)", borderRadius: 18, paddingHorizontal: 14, paddingVertical: 12 },
+  fomoIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: "rgba(234,88,12,0.2)", alignItems: "center", justifyContent: "center" },
+  fomoText: { fontSize: 13, fontWeight: "700", color: C.ink },
+  fomoSub: { fontSize: 11, color: C.muted, marginTop: 1 },
   eliteBanner: { marginHorizontal: 20, marginBottom: 12, backgroundColor: "rgba(168,85,247,0.1)", borderWidth: 1, borderColor: "rgba(168,85,247,0.2)", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 },
   eliteBannerText: { color: "#c4b5fd", fontSize: 12, fontWeight: "500" },
   paywallBtn: { borderRadius: 16, paddingVertical: 16, alignItems: "center", width: "100%" },

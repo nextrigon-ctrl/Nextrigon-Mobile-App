@@ -39,6 +39,7 @@ export default function PerfilScreen() {
     { label: "Editar perfil", href: "/(app)/perfil/editar" as const },
     { label: "Verificação OAB", href: "/(app)/verificacao" as const },
     { label: "Carteira e créditos", href: "/(app)/perfil/carteira" as const },
+    { label: "Oportunidades recebidas", href: "/(app)/oportunidades" as const },
     { label: "Privacidade e dados (LGPD)", href: "/(app)/perfil/privacidade" as const },
   ];
 
