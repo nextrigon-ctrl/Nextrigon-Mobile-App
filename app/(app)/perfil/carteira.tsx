@@ -1,29 +1,86 @@
-import React, { useEffect, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Alert, Modal, Image } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import * as WebBrowser from "expo-web-browser";
 import { C, IconChevron } from "@/components/ui";
 import { apiFetch } from "@/lib/auth-client";
 
+type PixData = {
+  payment_id: number;
+  qr_code: string;
+  qr_code_base64: string;
+  planId: string;
+};
+
 const PLANS = [
   { id: "starter", name: "Starter", price: "Grátis", features: ["5 matches/mês", "Chat básico", "1 projeto ativo"] },
-  { id: "pro", name: "Pro", price: "R$ 49/mês", features: ["Matches ilimitados", "Chat avançado", "Projetos ilimitados", "Verificação OAB prioritária"], highlight: true },
-  { id: "escritorio", name: "Escritório", price: "R$ 129/mês", features: ["Tudo do Pro", "Múltiplos usuários", "Relatórios avançados", "Suporte prioritário"] },
+  {
+    id: "pro", name: "Pro", price: "R$ 49/mês",
+    features: [
+      "Matches ilimitados",
+      "Ver quem demonstrou interesse",
+      "Chat ilimitado",
+      "2 Boosts por mês",
+      "Calculadora de ganhos",
+      "Acesso completo às oportunidades",
+    ],
+    highlight: true,
+  },
+  {
+    id: "elite", name: "Elite", price: "R$ 129/mês",
+    features: [
+      "Tudo do Plano Pro",
+      "5 Boosts por mês",
+      "Destaque nacional",
+      "✨ Primeira Impressão",
+      "Perfil verificado",
+      "Ranking Premium",
+      "Relatórios completos",
+      "Prioridade nas recomendações",
+    ],
+  },
 ];
 
 export default function CarteiraScreen() {
   const [currentPlan, setCurrentPlan] = useState<string>("free");
   const [loadingPlan, setLoadingPlan] = useState(true);
   const [subscribing, setSubscribing] = useState<string | null>(null);
+  const [pix, setPix] = useState<PixData | null>(null);
+  const [pixConfirming, setPixConfirming] = useState(false);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  useEffect(() => {
-    apiFetch("/api/perfil/plano")
+  function refreshPlan() {
+    return apiFetch("/api/perfil/plano")
       .then(r => r.json())
       .then(d => setCurrentPlan(d.plano ?? "free"))
-      .catch(() => {})
-      .finally(() => setLoadingPlan(false));
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    refreshPlan().finally(() => setLoadingPlan(false));
+    return () => { if (pollRef.current) clearInterval(pollRef.current); };
   }, []);
+
+  function startPolling(planId: string) {
+    let attempts = 0;
+    setPixConfirming(true);
+    pollRef.current = setInterval(async () => {
+      attempts += 1;
+      const res = await apiFetch("/api/perfil/plano");
+      const d = await res.json().catch(() => ({}));
+      if (d.plano === planId) {
+        if (pollRef.current) clearInterval(pollRef.current);
+        setPixConfirming(false);
+        setCurrentPlan(d.plano);
+        setPix(null);
+        Alert.alert("Pagamento confirmado!", "Seu plano foi atualizado.");
+      } else if (attempts >= 40) {
+        if (pollRef.current) clearInterval(pollRef.current);
+        setPixConfirming(false);
+      }
+    }, 5000);
+  }
 
   async function handleSubscribe(planId: string) {
     setSubscribing(planId);
@@ -52,7 +109,34 @@ export default function CarteiraScreen() {
     }
   }
 
-  const planLabel = currentPlan === "pro" ? "Pro" : currentPlan === "escritorio" ? "Escritório" : "Starter";
+  async function handlePix(planId: string) {
+    setSubscribing(planId);
+    try {
+      const res = await apiFetch("/api/mercadopago/pix", {
+        method: "POST",
+        body: JSON.stringify({ plan_id: planId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.qr_code_base64) {
+        Alert.alert("Erro", data.error ?? "Não foi possível gerar o Pix. Tente novamente.");
+        return;
+      }
+      setPix({ payment_id: data.payment_id, qr_code: data.qr_code, qr_code_base64: data.qr_code_base64, planId });
+      startPolling(planId);
+    } catch {
+      Alert.alert("Erro", "Erro de conexão. Tente novamente.");
+    } finally {
+      setSubscribing(null);
+    }
+  }
+
+  function closePix() {
+    if (pollRef.current) clearInterval(pollRef.current);
+    setPixConfirming(false);
+    setPix(null);
+  }
+
+  const planLabel = currentPlan === "pro" ? "Pro" : currentPlan === "elite" ? "Elite" : "Starter";
 
   return (
     <View style={styles.root}>
@@ -136,6 +220,18 @@ export default function CarteiraScreen() {
                   )}
                 </TouchableOpacity>
               )}
+              {plan.id !== "starter" && !isCurrentPlan && (
+                <TouchableOpacity
+                  activeOpacity={0.75}
+                  style={{ marginTop: 10 }}
+                  disabled={isLoading}
+                  onPress={() => handlePix(plan.id)}
+                >
+                  <Text style={styles.pixLink}>
+                    {isLoading ? "Gerando Pix..." : "Pagar com Pix"}
+                  </Text>
+                </TouchableOpacity>
+              )}
             </View>
           );
         })}
@@ -144,6 +240,38 @@ export default function CarteiraScreen() {
           Pagamentos processados com segurança pelo Mercado Pago · LGPD
         </Text>
       </ScrollView>
+
+      <Modal visible={!!pix} animationType="slide" transparent onRequestClose={closePix}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Pague com Pix</Text>
+            {pix && (
+              <>
+                <Image
+                  source={{ uri: `data:image/png;base64,${pix.qr_code_base64}` }}
+                  style={styles.qrImage}
+                  resizeMode="contain"
+                />
+                <Text style={styles.modalLabel}>Código copia e cola</Text>
+                <Text style={styles.pixCode} selectable numberOfLines={3}>
+                  {pix.qr_code}
+                </Text>
+                <View style={styles.modalStatusRow}>
+                  {pixConfirming && <ActivityIndicator color={C.brand} size="small" />}
+                  <Text style={styles.modalStatusText}>
+                    {pixConfirming ? "Aguardando confirmação do pagamento..." : "Pagamento pendente"}
+                  </Text>
+                </View>
+              </>
+            )}
+            <TouchableOpacity onPress={closePix} style={{ marginTop: 20 }} activeOpacity={0.85}>
+              <View style={styles.modalCloseBtn}>
+                <Text style={styles.modalCloseBtnText}>Fechar</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -180,4 +308,26 @@ const styles = StyleSheet.create({
   planBtnTextActive: { color: "#fff", fontWeight: "700", fontSize: 14 },
   planBtnText: { color: C.muted, fontWeight: "600", fontSize: 14 },
   mpNote: { textAlign: "center", color: C.dim, fontSize: 11, marginTop: 4 },
+  pixLink: { textAlign: "center", color: C.brand, fontSize: 13, fontWeight: "600" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
+  modalCard: {
+    backgroundColor: C.bg,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderWidth: 1,
+    borderColor: C.line,
+    padding: 24,
+    alignItems: "center",
+  },
+  modalTitle: { fontSize: 18, fontWeight: "700", color: C.ink, marginBottom: 16 },
+  qrImage: { width: 220, height: 220, backgroundColor: "#fff", borderRadius: 12 },
+  modalLabel: { fontSize: 12, fontWeight: "700", color: C.muted, marginTop: 20, marginBottom: 6, alignSelf: "flex-start" },
+  pixCode: {
+    color: C.ink, fontSize: 12, backgroundColor: "rgba(255,255,255,0.06)",
+    borderRadius: 12, padding: 12, width: "100%",
+  },
+  modalStatusRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 20 },
+  modalStatusText: { color: C.muted, fontSize: 12 },
+  modalCloseBtn: { borderRadius: 14, borderWidth: 1, borderColor: C.line, paddingVertical: 13, paddingHorizontal: 40 },
+  modalCloseBtnText: { color: C.ink, fontWeight: "700", fontSize: 14 },
 });

@@ -20,7 +20,33 @@ export default function VerificacaoScreen() {
   const [done, setDone] = useState(false);
 
   async function pickImage(type: "doc" | "selfie") {
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    Alert.alert(
+      type === "selfie" ? "Selfie" : "Documento",
+      "Como deseja enviar a foto?",
+      [
+        { text: "Tirar foto", onPress: () => captureImage(type, "camera") },
+        { text: "Escolher da galeria", onPress: () => captureImage(type, "library") },
+        { text: "Cancelar", style: "cancel" },
+      ]
+    );
+  }
+
+  async function captureImage(type: "doc" | "selfie", source: "camera" | "library") {
+    let result: ImagePicker.ImagePickerResult;
+    if (source === "camera") {
+      const perm = await ImagePicker.requestCameraPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert("Permissão necessária", "Autorize o acesso à câmera para tirar a foto.");
+        return;
+      }
+      result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        quality: 0.8,
+        cameraType: type === "selfie" ? ImagePicker.CameraType.front : ImagePicker.CameraType.back,
+      });
+    } else {
+      result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ImagePicker.MediaTypeOptions.Images, quality: 0.8 });
+    }
     if (!result.canceled) {
       if (type === "doc") setDocUri(result.assets[0].uri);
       else setSelfieUri(result.assets[0].uri);
