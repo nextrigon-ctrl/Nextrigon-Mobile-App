@@ -87,6 +87,7 @@ export default function AppLayout() {
         <Tabs.Screen name="perfil" />
         <Tabs.Screen name="verificacao" options={{ href: null }} />
         <Tabs.Screen name="oportunidades" options={{ href: null }} />
+        <Tabs.Screen name="ranking" options={{ href: null }} />
       </Tabs>
     </View>
   );
