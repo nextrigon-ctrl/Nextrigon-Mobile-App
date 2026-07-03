@@ -1,22 +1,53 @@
 import React, { useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, Alert } from "react-native";
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Switch, Alert, Share } from "react-native";
 import { router } from "expo-router";
 import { C, IconChevron } from "@/components/ui";
+import { apiFetch, signOut } from "@/lib/auth-client";
 
 export default function PrivacidadeScreen() {
   const [searchable, setSearchable] = useState(true);
   const [notifications, setNotifications] = useState(true);
   const [emailMarketing, setEmailMarketing] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  async function handleExport() {
+    setExporting(true);
+    try {
+      const res = await apiFetch("/api/perfil/exportar");
+      if (!res.ok) throw new Error();
+      const dados = await res.json();
+      await Share.share({ message: JSON.stringify(dados, null, 2), title: "nextrigon-meus-dados.json" });
+    } catch {
+      Alert.alert("Erro", "Não foi possível exportar seus dados. Tente novamente.");
+    } finally {
+      setExporting(false);
+    }
+  }
 
   function handleDeleteAccount() {
     Alert.alert(
       "Excluir conta",
-      "Esta ação é irreversível. Todos os seus dados serão removidos permanentemente.",
+      "Esta ação é irreversível. Todos os seus dados pessoais serão removidos permanentemente.",
       [
         { text: "Cancelar", style: "cancel" },
-        { text: "Excluir", style: "destructive", onPress: () => Alert.alert("Solicitação enviada", "Você receberá um e-mail de confirmação.") },
+        { text: "Excluir", style: "destructive", onPress: confirmDelete },
       ]
     );
+  }
+
+  async function confirmDelete() {
+    setDeleting(true);
+    try {
+      const res = await apiFetch("/api/perfil/excluir", { method: "DELETE" });
+      if (!res.ok) throw new Error();
+      await signOut();
+      router.replace("/(auth)/login");
+    } catch {
+      Alert.alert("Erro", "Não foi possível excluir a conta. Contato: privacidade@nextrigon.com.br");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   const items = [
@@ -62,18 +93,13 @@ export default function PrivacidadeScreen() {
           </Text>
         </View>
 
-        <TouchableOpacity style={styles.actionItem} activeOpacity={0.75}>
-          <Text style={styles.actionLabel}>Exportar meus dados</Text>
+        <TouchableOpacity onPress={handleExport} disabled={exporting} style={styles.actionItem} activeOpacity={0.75}>
+          <Text style={styles.actionLabel}>{exporting ? "Exportando..." : "Exportar meus dados"}</Text>
           <IconChevron size={16} color={C.dim} />
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.actionItem} activeOpacity={0.75}>
-          <Text style={styles.actionLabel}>Política de privacidade</Text>
-          <IconChevron size={16} color={C.dim} />
-        </TouchableOpacity>
-
-        <TouchableOpacity onPress={handleDeleteAccount} style={styles.deleteBtn} activeOpacity={0.75}>
-          <Text style={styles.deleteText}>Excluir minha conta</Text>
+        <TouchableOpacity onPress={handleDeleteAccount} disabled={deleting} style={styles.deleteBtn} activeOpacity={0.75}>
+          <Text style={styles.deleteText}>{deleting ? "Excluindo..." : "Excluir minha conta"}</Text>
         </TouchableOpacity>
       </ScrollView>
     </View>
