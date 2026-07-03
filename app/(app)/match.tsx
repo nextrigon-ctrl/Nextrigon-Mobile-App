@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
-  View, Text, TouchableOpacity, StyleSheet,
-  ScrollView, PanResponder, Animated, Dimensions,
+  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  ScrollView, PanResponder, Animated, Dimensions, Modal,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
@@ -36,6 +36,13 @@ function toCard(p: Profile): Card {
   return { ...p, initials, grad, area: p.areas[0] ?? "Direito", compat: 70 + (p.id.charCodeAt(1) % 28) };
 }
 
+type Stats = {
+  likesRecebidos: number;
+  likesSemana: number;
+  swipesRestantes: number | null;
+  plano: string;
+};
+
 export default function MatchScreen() {
   const { data: session } = useSession();
   const [deck, setDeck] = useState<Card[]>([]);
@@ -43,6 +50,10 @@ export default function MatchScreen() {
   const [matched, setMatched] = useState<Card | null>(null);
   const [matchedConvId, setMatchedConvId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [showPI, setShowPI] = useState(false);
+  const [pendingLike, setPendingLike] = useState<Card | null>(null);
+  const [mensagemPI, setMensagemPI] = useState("");
   const pan = useRef(new Animated.ValueXY()).current;
 
   useEffect(() => {
@@ -51,10 +62,17 @@ export default function MatchScreen() {
       .then((profiles: Profile[]) => setDeck(profiles.map(toCard)))
       .catch(() => {})
       .finally(() => setLoading(false));
+    apiFetch("/api/monetizacao/stats")
+      .then(r => r.ok ? r.json() : null)
+      .then(setStats)
+      .catch(() => {});
   }, []);
 
   const current = deck[index];
   const remaining = deck.slice(index);
+  const plano = stats?.plano ?? "free";
+  const swipesRestantes = stats?.swipesRestantes ?? null;
+  const limiteAtingido = plano === "free" && swipesRestantes != null && swipesRestantes <= 0;
 
   const swipe = useCallback(async (card: Card, direction: "like" | "pass") => {
     try {
@@ -70,6 +88,7 @@ export default function MatchScreen() {
         }
       }
     } catch {}
+    setStats(s => s ? { ...s, swipesRestantes: s.swipesRestantes !== null ? Math.max(0, s.swipesRestantes - 1) : null } : s);
   }, []);
 
   const panResponder = useRef(
@@ -109,8 +128,21 @@ export default function MatchScreen() {
   }
 
   function like() {
-    if (current) swipe(current, "like");
+    if (!current) return;
+    if (plano === "elite") {
+      setPendingLike(current);
+      setShowPI(true);
+    } else {
+      confirmarLike(current);
+    }
+  }
+
+  function confirmarLike(card: Card) {
+    swipe(card, "like");
     setIndex(v => v + 1);
+    setShowPI(false);
+    setPendingLike(null);
+    setMensagemPI("");
   }
 
   const rotate = pan.x.interpolate({ inputRange: [-200, 200], outputRange: ["-8deg", "8deg"] });
@@ -123,16 +155,45 @@ export default function MatchScreen() {
           <Text style={styles.pageTitle}>Match</Text>
           <Text style={styles.pageSubtitle}>Parceiros compatíveis com você</Text>
         </View>
-        <View style={styles.countBadge}>
-          <Text style={styles.countText}>{remaining.length} perfis</Text>
-        </View>
+        {plano === "free" && swipesRestantes != null ? (
+          <View style={[styles.countBadge, swipesRestantes <= 2 && styles.countBadgeLow]}>
+            <Text style={[styles.countText, swipesRestantes <= 2 && styles.countTextLow]}>
+              {swipesRestantes} de 5 restantes
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.countBadge}>
+            <Text style={styles.countText}>{remaining.length} perfis</Text>
+          </View>
+        )}
       </View>
+
+      {plano === "elite" && (
+        <View style={styles.eliteBanner}>
+          <Text style={styles.eliteBannerText}>✨ Primeira Impressão ativada — sua mensagem será enviada com o interesse</Text>
+        </View>
+      )}
 
       {/* deck */}
       <View style={styles.deckArea}>
         {loading ? (
           <View style={styles.emptyCard}>
             <Text style={styles.emptySubtitle}>Carregando perfis...</Text>
+          </View>
+        ) : limiteAtingido ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Text style={{ fontSize: 28 }}>🔒</Text>
+            </View>
+            <Text style={styles.emptyTitle}>Limite mensal atingido</Text>
+            <Text style={styles.emptySubtitle}>
+              Você usou seus 5 matches gratuitos do mês. Assine o Plano Pro para conexões ilimitadas.
+            </Text>
+            <TouchableOpacity onPress={() => router.push("/(app)/perfil/carteira")} activeOpacity={0.85} style={{ width: "100%", marginTop: 8 }}>
+              <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.paywallBtn}>
+                <Text style={styles.paywallBtnText}>Ver Plano Pro · R$ 49/mês</Text>
+              </LinearGradient>
+            </TouchableOpacity>
           </View>
         ) : !current ? (
           <View style={styles.emptyCard}>
@@ -224,7 +285,7 @@ export default function MatchScreen() {
       </View>
 
       {/* actions */}
-      {current && !loading && (
+      {current && !loading && !limiteAtingido && (
         <View style={styles.actions}>
           <TouchableOpacity onPress={pass} style={styles.actionBtnSecondary} activeOpacity={0.8}>
             <IconClose size={24} color={C.danger} />
@@ -239,6 +300,54 @@ export default function MatchScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      {/* Primeira Impressão modal (Elite) */}
+      <Modal visible={showPI} animationType="slide" transparent onRequestClose={() => setShowPI(false)}>
+        <View style={styles.piBackdrop}>
+          {pendingLike && (
+            <View style={styles.piCard}>
+              <View style={styles.piHeader}>
+                <Avatar initials={pendingLike.initials} grad={pendingLike.grad} size={48} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.piName}>{pendingLike.name}</Text>
+                  <Text style={styles.piArea}>{pendingLike.area}</Text>
+                </View>
+                <View style={styles.piEliteBadge}>
+                  <Text style={styles.piEliteBadgeText}>✨ Elite</Text>
+                </View>
+              </View>
+
+              <Text style={styles.piTitle}>Primeira Impressão</Text>
+              <Text style={styles.piDesc}>
+                Envie uma mensagem junto com seu interesse. Isso aumenta muito as chances de resposta.
+              </Text>
+
+              <TextInput
+                value={mensagemPI}
+                onChangeText={setMensagemPI}
+                maxLength={200}
+                multiline
+                numberOfLines={3}
+                placeholder="Ex: Tenho 10 anos de experiência em direito tributário e busco parceiros para casos empresariais..."
+                placeholderTextColor={C.dim}
+                style={styles.piInput}
+              />
+              <Text style={styles.piCounter}>{mensagemPI.length}/200</Text>
+
+              <View style={styles.piActions}>
+                <TouchableOpacity onPress={() => confirmarLike(pendingLike)} style={styles.piSkipBtn} activeOpacity={0.8}>
+                  <Text style={styles.piSkipBtnText}>Pular</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => confirmarLike(pendingLike)} activeOpacity={0.85} style={{ flex: 1 }}>
+                  <LinearGradient colors={["#fb923c", "#ea580c"]} style={styles.piSendBtn}>
+                    <Text style={styles.piSendBtnText}>Enviar + Interesse</Text>
+                  </LinearGradient>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      </Modal>
 
       {/* match overlay */}
       {matched && (
@@ -322,4 +431,26 @@ const styles = StyleSheet.create({
   matchHandshake: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   matchChatBtn: { marginTop: 28, width: "100%", borderRadius: 16, paddingVertical: 16, alignItems: "center" },
   matchChatBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+  countBadgeLow: { backgroundColor: "rgba(251,91,107,0.15)", borderColor: "transparent" },
+  countTextLow: { color: C.danger },
+  eliteBanner: { marginHorizontal: 20, marginBottom: 12, backgroundColor: "rgba(168,85,247,0.1)", borderWidth: 1, borderColor: "rgba(168,85,247,0.2)", borderRadius: 16, paddingHorizontal: 12, paddingVertical: 10 },
+  eliteBannerText: { color: "#c4b5fd", fontSize: 12, fontWeight: "500" },
+  paywallBtn: { borderRadius: 16, paddingVertical: 16, alignItems: "center", width: "100%" },
+  paywallBtnText: { color: "#fff", fontWeight: "700", fontSize: 15 },
+  piBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.7)", justifyContent: "flex-end" },
+  piCard: { backgroundColor: C.bg, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderWidth: 1, borderColor: C.line, padding: 24 },
+  piHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 16 },
+  piName: { fontSize: 14, fontWeight: "700", color: C.ink },
+  piArea: { fontSize: 12, color: C.brand },
+  piEliteBadge: { backgroundColor: "rgba(168,85,247,0.15)", borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  piEliteBadgeText: { color: "#c4b5fd", fontSize: 11, fontWeight: "700" },
+  piTitle: { fontSize: 18, fontWeight: "700", color: C.ink, marginBottom: 4 },
+  piDesc: { fontSize: 12, color: C.muted, marginBottom: 12 },
+  piInput: { borderWidth: 1, borderColor: C.line, borderRadius: 16, backgroundColor: "rgba(255,255,255,0.05)", padding: 14, color: C.ink, fontSize: 14, minHeight: 72, textAlignVertical: "top" },
+  piCounter: { textAlign: "right", color: C.dim, fontSize: 11, marginTop: 4, marginBottom: 16 },
+  piActions: { flexDirection: "row", gap: 8 },
+  piSkipBtn: { flex: 1, borderRadius: 16, borderWidth: 1, borderColor: C.line, alignItems: "center", justifyContent: "center" },
+  piSkipBtnText: { color: C.muted, fontWeight: "600", fontSize: 14 },
+  piSendBtn: { borderRadius: 16, paddingVertical: 14, alignItems: "center" },
+  piSendBtnText: { color: "#fff", fontWeight: "700", fontSize: 14 },
 });
