@@ -64,6 +64,20 @@ export default function ProjetosScreen() {
     } catch { await loadProjects(); }
   }
 
+  async function handleProgress(id: string, delta: number) {
+    const p = projects.find(x => x.id === id);
+    if (!p) return;
+    const novo = Math.max(0, Math.min(100, p.progresso + delta));
+    const status = novo === 100 ? "concluido" : "ativo";
+    setProjects(prev => prev.map(x => x.id === id ? { ...x, progresso: novo, status } : x));
+    try {
+      await apiFetch(`/api/projetos/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ progresso: novo, status }),
+      });
+    } catch { await loadProjects(); }
+  }
+
   const statusLabel = (p: Project) => {
     if (p.status === "concluido") return "Concluído";
     if (p.status === "inativo") return "Inativo";
@@ -140,9 +154,25 @@ export default function ProjetosScreen() {
                 )}
 
                 <View style={{ marginTop: 14 }}>
-                  <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+                  <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
                     <Text style={styles.progressLabel}>Progresso</Text>
-                    <Text style={styles.progressValue}>{p.progresso}%</Text>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <TouchableOpacity
+                        onPress={() => handleProgress(p.id, -25)}
+                        disabled={p.progresso === 0}
+                        style={[styles.progressStepBtn, p.progresso === 0 && { opacity: 0.3 }]}
+                      >
+                        <Text style={styles.progressStepText}>−</Text>
+                      </TouchableOpacity>
+                      <Text style={styles.progressValue}>{p.progresso}%</Text>
+                      <TouchableOpacity
+                        onPress={() => handleProgress(p.id, 25)}
+                        disabled={p.progresso === 100}
+                        style={[styles.progressStepBtn, p.progresso === 100 && { opacity: 0.3 }]}
+                      >
+                        <Text style={styles.progressStepText}>+</Text>
+                      </TouchableOpacity>
+                    </View>
                   </View>
                   <View style={styles.progressTrack}>
                     <LinearGradient colors={["#fb923c", "#ea580c"]} style={[styles.progressFill, { width: `${p.progresso}%` as any }]} />
@@ -235,7 +265,9 @@ const styles = StyleSheet.create({
   deleteBtn: { width: 32, height: 32, borderRadius: 10, backgroundColor: "rgba(255,255,255,0.045)", alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(255,255,255,0.07)" },
   confirmRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", backgroundColor: "rgba(251,91,107,0.10)", borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, marginTop: 10 },
   progressLabel: { color: C.dim, fontSize: 12 },
-  progressValue: { color: C.ink, fontSize: 12, fontWeight: "600" },
+  progressValue: { color: C.ink, fontSize: 12, fontWeight: "600", width: 34, textAlign: "center" },
+  progressStepBtn: { width: 24, height: 24, borderRadius: 8, backgroundColor: "rgba(255,255,255,0.045)", borderWidth: 1, borderColor: "rgba(255,255,255,0.07)", alignItems: "center", justifyContent: "center" },
+  progressStepText: { color: C.dim, fontSize: 14, fontWeight: "700", lineHeight: 16 },
   progressTrack: { height: 6, borderRadius: 3, backgroundColor: "rgba(255,255,255,0.08)", marginTop: 6, overflow: "hidden" },
   progressFill: { height: "100%", borderRadius: 3 },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.6)", justifyContent: "flex-end" },
